@@ -15,12 +15,15 @@ import hashlib
 import io
 import os
 import platform
+import re
 import shutil
 import stat
 import sys
 import tarfile
 import urllib.request
 import zipfile
+
+SONAME = re.compile(r"lib[\w+-]+\.so\.\d+")
 
 BTBN = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-14-12-45/"
 RIEDL = "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/"
@@ -53,7 +56,9 @@ def platform_key():
 
 def fetch(url, sha256):
     print(f"downloading {url}", flush=True)
-    with urllib.request.urlopen(url, timeout=300) as r:
+    # Some hosts refuse Python's default User-Agent.
+    request = urllib.request.Request(url, headers={"User-Agent": "subhunter-engine-build/1.0"})
+    with urllib.request.urlopen(request, timeout=300) as r:
         data = r.read()
     digest = hashlib.sha256(data).hexdigest()
     if digest != sha256:
@@ -77,24 +82,20 @@ def ffmpeg_shared(data, dest, windows):
         members = [(n, lambda n=n: archive.read(n)) for n in archive.namelist() if not n.endswith("/")]
     else:
         archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:xz")
+        # extractfile() follows symlinks inside the archive.
         members = [(m.name, lambda m=m: archive.extractfile(m).read()) for m in archive.getmembers()
                    if m.isfile() or m.issym()]
-        links = {m.name: m for m in archive.getmembers() if m.issym()}
     for name, read in members:
         parts = name.split("/")
         base = parts[-1]
         folder = parts[-2] if len(parts) > 1 else ""
         if folder == "bin" and (base in wanted_bins or (windows and base.endswith(".dll"))):
             write(os.path.join(dest, "bin", base), read(), executable=True)
-        elif not windows and folder == "lib" and ".so" in base:
-            target = os.path.join(dest, "lib", base)
-            if name in links:
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                if os.path.lexists(target):
-                    os.remove(target)
-                os.symlink(links[name].linkname, target)
-            else:
-                write(target, read())
+        elif not windows and folder == "lib" and SONAME.fullmatch(base):
+            # Only the names the binaries load (libavcodec.so.62), as real
+            # files: zip archives cannot keep symlinks, so the .so and
+            # .so.62.x.y aliases would be stored as full copies.
+            write(os.path.join(dest, "lib", base), read())
         elif base == "LICENSE.txt" and len(parts) == 2:
             write(os.path.join(dest, "licenses", "FFmpeg-LICENSE.txt"), read())
 
