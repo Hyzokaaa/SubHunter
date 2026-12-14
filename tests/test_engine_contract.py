@@ -151,3 +151,16 @@ def test_download_unknown_result(ready, tmp_path):
 def test_sync_checks_its_inputs(ready, tmp_path):
     r = ready.call("sync.start", {"videoPath": str(tmp_path / "none.mkv"), "subtitlePath": str(tmp_path / "x.srt")})
     assert r["error"]["code"] == -32004
+
+
+# -- data folder ------------------------------------------------------------
+
+def test_data_dir_follows_the_environment(tmp_path, monkeypatch):
+    from conftest import EngineProcess, engine_command
+    monkeypatch.setenv("SUBHUNTER_DATA_DIR", str(tmp_path / "engine-data"))
+    e = EngineProcess(engine_command())
+    try:
+        e.result("initialize", {"protocolVersion": 1})
+        assert (tmp_path / "engine-data" / "logs" / "subhunter.log").exists()
+    finally:
+        e.close()
