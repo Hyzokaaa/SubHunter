@@ -3,14 +3,24 @@ name: Engine
 on:
   push:
     branches: [main]
+    tags: ['engine-v*']
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   engine:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+          - os: windows-latest
+            target: windows-x86_64
+          - os: macos-latest
+            target: macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -26,14 +36,58 @@ jobs:
         run: python -m pytest -q
       - name: Build one-folder engine
         run: pyinstaller --noconfirm --log-level WARN packaging/subhunter-engine.spec
-      - name: Contract tests (packaged)
+      # No prebuilt alass for macOS: build the pinned version from crates.io.
+      - name: Build alass (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo install alass-cli --version 2.0.0 --locked --root "$RUNNER_TEMP/alass"
+          echo "ALASS_BINARY=$RUNNER_TEMP/alass/bin/alass-cli" >> "$GITHUB_ENV"
+      - name: Bundle sync tools (ffmpeg, ffprobe, alass)
+        run: python packaging/fetch_tools.py dist/subhunter-engine/_internal
+      - name: Contract tests (packaged, with sync)
         shell: bash
         run: |
           exe=dist/subhunter-engine/subhunter-engine
-          [ -f "$exe.exe" ] && exe="$exe.exe"
-          SUBHUNTER_ENGINE_EXE="$PWD/$exe" python -m pytest -q
+          ffmpeg=dist/subhunter-engine/_internal/bin/ffmpeg
+          [ -f "$exe.exe" ] && exe="$exe.exe" && ffmpeg="$ffmpeg.exe"
+          "$ffmpeg" -hide_banner -version > "$RUNNER_TEMP/ffmpeg-version.txt"
+          head -n 1 "$RUNNER_TEMP/ffmpeg-version.txt"
+          SUBHUNTER_ENGINE_EXE="$PWD/$exe" SUBHUNTER_TEST_FFMPEG="$PWD/$ffmpeg" python -m pytest -q -rs
+      - name: Archive
+        shell: bash
+        run: |
+          version=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          name="subhunter-engine-$version-${{ matrix.target }}"
+          echo "ENGINE_ARCHIVE=$name.zip" >> "$GITHUB_ENV"
+          cd dist
+          python -c "import shutil,sys; shutil.make_archive(sys.argv[1], 'zip', '.', 'subhunter-engine')" "$name"
+          python -c "import hashlib,sys; p=sys.argv[1]; print(hashlib.sha256(open(p,'rb').read()).hexdigest() + '  ' + p)" "$name.zip" > "$name.zip.sha256"
+          cat "$name.zip.sha256"
       - uses: actions/upload-artifact@v4
         with:
-          name: subhunter-engine-${{ runner.os }}-${{ github.sha }}
-          path: dist/subhunter-engine
+          name: subhunter-engine-${{ matrix.target }}
+          path: |
+            dist/${{ env.ENGINE_ARCHIVE }}
+            dist/${{ env.ENGINE_ARCHIVE }}.sha256
           retention-days: 30
+
+  # Tag engine-vX.Y.Z → GitHub release with the three archives. The tag is
+  # the approval: nothing is published from branches or pull requests.
+  release:
+    if: startsWith(github.ref, 'refs/tags/engine-v')
+    needs: engine
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
+            --title "SubHunter engine ${GITHUB_REF_NAME#engine-v}" \
+            --notes "Headless SubHunter engine for other programs (JSON-RPC over stdio, see subhunter/engine/PROTOCOL.md). One folder per OS, with ffmpeg/ffprobe (GPL builds from BtbN and martin-riedl.de) and alass bundled for subtitle sync; their licenses are in _internal/licenses."

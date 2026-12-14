@@ -16,6 +16,7 @@ class EngineProcess:
 
     def __init__(self, command, fake=True):
         env = dict(os.environ)
+        env.pop("SUBHUNTER_ENGINE_FAKE", None)
         if fake:
             env["SUBHUNTER_ENGINE_FAKE"] = "1"
         self.proc = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.PIPE,
