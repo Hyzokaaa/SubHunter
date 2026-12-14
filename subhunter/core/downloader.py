@@ -4,14 +4,10 @@ import time
 import traceback
 
 import subliminal_patch  # noqa: F401  (registers Bazarr's providers)
-from subliminal.video import Episode
-from subliminal_patch.core import SZAsyncProviderPool, scan_video
-from subliminal_patch.score import MAX_SCORES, compute_score
-from subzero.language import Language
+from subliminal_patch.core import SZAsyncProviderPool
 
-from .anime import refine_anime
 from .logger import log
-from .metadata import fix_country_title, normalize_episode_name, refine_ids
+from .matching import expand_languages, rank, scan, subtitle_extension
 from .providers import register_custom_providers
 from .constants import find_subtitles
 from .sync import IN_SYNC, SYNCED, resync, sync_subtitle
@@ -25,14 +21,6 @@ try:
 except Exception:
     pass  # Already configured
 
-# Regional variants some providers report separately (e.g. Latin American Spanish)
-LANGUAGE_VARIANTS = {
-    "spa": [("spa", "MX"), ("spa", "ES")],
-    "por": [("por", "BR")],
-}
-
-SUBTITLE_EXTENSIONS = {"ass": ".ass", "ssa": ".ssa", "vtt": ".vtt"}
-
 
 class SubtitleDownloader:
     """Handles subtitle search and download in a background thread."""
@@ -42,11 +30,7 @@ class SubtitleDownloader:
                  audio_sync=True):
         if lang_codes is None:
             lang_codes = ["spa"]
-        self.languages = set()
-        for code in lang_codes:
-            self.languages.add(Language(code))
-            for alpha3, country in LANGUAGE_VARIANTS.get(code, []):
-                self.languages.add(Language(alpha3, country))
+        self.languages = expand_languages(lang_codes)
         self.lang_codes = list(lang_codes)
         self.auto_rename = auto_rename
         self.auto_sync = auto_sync
@@ -172,50 +156,15 @@ class SubtitleDownloader:
         return pool
 
     def _scan(self, path):
-        guess_name = normalize_episode_name(os.path.basename(path))
-        if guess_name:
-            # Parse the rewritten name alone (with the folder, guessit would
-            # take the series from the folder name), but hash the real file
-            video = scan_video(guess_name, hints={},
-                               providers=self.providers, dont_use_actual_file=True,
-                               hash_from=path)
-        else:
-            video = scan_video(path, hints={}, providers=self.providers)
-        fix_country_title(video)
-        refine_ids(video)
-        refine_anime(video)
-        return video
+        return scan(path, self.providers)
 
     def _rank(self, video, candidates):
         """Score candidates, dropping ones for a different episode or language."""
-        kind = "episode" if isinstance(video, Episode) else "movie"
-        max_score = MAX_SCORES[kind]
-        scored = []
-        for sub in candidates:
-            if sub.language not in self.languages:
-                continue
-            try:
-                matches = set(sub.get_matches(video))
-            except Exception as e:
-                log.debug(f"Matching failed for {sub!r}: {e}")
-                continue
-
-            hash_ok = "hash" in matches and sub.hash_verifiable
-            if kind == "episode" and not hash_ok \
-                    and not {"series", "season", "episode"} <= matches:
-                log.debug(f"Skipping {sub!r}: other episode ({sorted(matches)})")
-                continue
-
-            score, _ = compute_score(matches, sub, video)
-            pct = 100 if hash_ok else min(100, round(score / max_score * 100))
-            scored.append((sub, pct, sub.provider_name))
-
-        scored.sort(key=lambda x: x[1], reverse=True)
-        return scored
+        return rank(video, candidates, self.languages)
 
     def _save_subtitle(self, path, sub):
         fmt = (getattr(sub, "format", None) or "srt").lower()
-        ext = SUBTITLE_EXTENSIONS.get(fmt, ".srt")
+        ext = subtitle_extension(fmt)
         suffix = ""
         if not self.auto_rename:
             suffix = f".{sub.language.alpha2}"
