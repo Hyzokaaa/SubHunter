@@ -24,7 +24,9 @@ def _icon_path(name):
 class SubHunterApp(ctk.CTk):
 
     def __init__(self):
-        super().__init__()
+        # className sets WM_CLASS on X11 so desktop environments match the
+        # window to subhunter.desktop (StartupWMClass) instead of generic "Tk"
+        super().__init__(className="SubHunter")
         self.title("SubHunter")
         self.geometry("950x680")
         self.minsize(750, 500)
