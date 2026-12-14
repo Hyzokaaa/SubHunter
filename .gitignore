@@ -10,3 +10,4 @@ build/
 .env
 .claude/
 .venv/
+!packaging/*.spec
