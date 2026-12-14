@@ -88,6 +88,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
+          # --latest=false: "Latest" stays the SubHunter app, which its
+          # updater reads.
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --latest=false \
             --title "SubHunter engine ${GITHUB_REF_NAME#engine-v}" \
             --notes "Headless SubHunter engine for other programs (JSON-RPC over stdio, see subhunter/engine/PROTOCOL.md). One folder per OS, with ffmpeg/ffprobe (GPL builds from BtbN and martin-riedl.de) and alass bundled for subtitle sync; their licenses are in _internal/licenses."

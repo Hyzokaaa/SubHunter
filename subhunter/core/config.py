@@ -4,7 +4,10 @@ import os
 
 from .constants import DEFAULT_PROVIDERS
 
-CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".subhunter")
+# SUBHUNTER_DATA_DIR moves config, logs and caches elsewhere: programs that
+# run the engine keep them in their own data folder (a sandboxed Flatpak
+# cannot write to ~/.subhunter).
+CONFIG_DIR = os.environ.get("SUBHUNTER_DATA_DIR") or os.path.join(os.path.expanduser("~"), ".subhunter")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 CONFIG_VERSION = 2

@@ -15,6 +15,9 @@ is specific to one client.
 - From source: `python -m subhunter.engine`.
 
 The engine exits when it receives `shutdown` or when its stdin is closed.
+It keeps its logs and caches in `~/.subhunter`, or in `SUBHUNTER_DATA_DIR`
+when the client sets that variable (recommended: a folder of the client's
+own, which also works inside sandboxes).
 Credentials (provider usernames, passwords, API keys) are only ever sent in
 `initialize` over stdin — never on the command line or in environment
 variables, where other processes could read them.
