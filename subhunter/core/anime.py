@@ -90,7 +90,15 @@ class AnimeMapper:
         self._entries = None  # aid -> mapping dict
         self._by_tvdb = None  # tvdbid -> [aid]
 
+    _load_lock = threading.Lock()
+
     def _load(self):
+        # One download at a time: the engine warms this up in the background
+        # while a search may need it too.
+        with self._load_lock:
+            self._load_locked()
+
+    def _load_locked(self):
         if self._titles is not None:
             return
         titles = {}

@@ -13,6 +13,16 @@ def main():
     sys.stdout = sys.stderr
     protocol_in = io.TextIOWrapper(sys.stdin.buffer, encoding="utf-8", newline=None)
 
+    # Packaged builds cannot rely on the system's CA store (a Flatpak, a
+    # PyInstaller folder): verify TLS against the bundled certifi set unless
+    # the user points elsewhere.
+    try:
+        import certifi
+        os.environ.setdefault("SSL_CERT_FILE", certifi.where())
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", certifi.where())
+    except ImportError:
+        pass
+
     # Test hook: deterministic offline providers (contract tests only).
     fake = os.environ.get("SUBHUNTER_ENGINE_FAKE") == "1"
 

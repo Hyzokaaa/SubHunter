@@ -35,6 +35,19 @@ class SubtitleBackend:
         pass
 
 
+def _friendly(provider, error):
+    """One readable line for the user: what failed and, when known, why."""
+    name = type(error).__name__
+    text = str(error).strip()
+    if name == "DownloadLimitExceeded":
+        return f"{provider}: daily download limit reached" + (f" ({text})" if text else "")
+    if name in ("AuthenticationError", "ConfigurationError"):
+        return f"{provider}: account needed or rejected ({text or name})"
+    if name in ("TooManyRequests", "ServiceUnavailable"):
+        return f"{provider}: busy, try again later"
+    return f"{provider}: {text or name}"
+
+
 class SubliminalBackend(SubtitleBackend):
     """The real thing: Bazarr's subliminal_patch provider pool."""
 
@@ -89,13 +102,14 @@ class SubliminalBackend(SubtitleBackend):
 
     def download(self, subtitle):
         provider = subtitle.provider_name
-        with self._lock:
-            self._errors.pop(provider, None)
-        if not self._pool.download_subtitle(subtitle) or not subtitle.content:
-            # The pool swallows the exception and reports it to throttled().
-            with self._lock:
-                reason = self._errors.get(provider)
-            raise RuntimeError(f"{provider}: {reason}" if reason else f"{provider} did not return the subtitle")
+        # Straight to the provider (the pool would swallow the exception):
+        # the user gets the real reason, e.g. a daily download limit.
+        try:
+            self._pool[provider].download_subtitle(subtitle)
+        except Exception as e:
+            raise RuntimeError(_friendly(provider, e)) from e
+        if not subtitle.content:
+            raise RuntimeError(f"{provider} returned an empty subtitle")
         return subtitle.content, (getattr(subtitle, "format", None) or "srt").lower()
 
     def close(self):

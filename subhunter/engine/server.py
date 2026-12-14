@@ -106,6 +106,8 @@ class Engine:
         requested = params.get("providers")
         self._providers = list(requested) if isinstance(requested, list) and requested else self._default_providers()
         self._initialized = True
+        if not self._fake:
+            self._warm_up()
         log.info(f"engine: initialized (client {params.get('client', '?')}), providers: {', '.join(self._providers)}")
         return {
             "protocolVersion": PROTOCOL_VERSION,
@@ -223,6 +225,18 @@ class Engine:
         return {}
 
     # -- helpers -------------------------------------------------------------
+
+    @staticmethod
+    def _warm_up():
+        """Load the anime title databases in the background now, so the first
+        search does not wait for their download (once a week)."""
+        def work():
+            try:
+                from ..core.anime import AnimeMapper
+                AnimeMapper.get()._load()
+            except Exception as e:
+                log.warning(f"engine: anime databases not ready: {e}")
+        threading.Thread(target=work, name="warm-up", daemon=True).start()
 
     def _default_providers(self):
         if self._fake:
