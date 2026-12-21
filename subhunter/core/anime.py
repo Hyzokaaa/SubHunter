@@ -15,7 +15,7 @@ import threading
 import time
 import unicodedata
 import xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from functools import lru_cache
 
 import requests
@@ -43,7 +43,8 @@ FEED_URL = "https://feed.animetosho.net/json"
 FEED_MAX_PAGES = 4
 FEED_MAX_AGE = 12 * 3600
 DETAIL_MAX_AGE = 7 * 24 * 3600
-DETAIL_WORKERS = 6
+# Release details fetched at once (polite to AnimeTosho, quick enough).
+DETAIL_WORKERS = 10
 TOSHO_CACHE_DIR = os.path.join(CACHE_DIR, "animetosho")
 
 
@@ -424,18 +425,37 @@ class AnimeToshoNetProvider(Provider):
         # whose title clearly matches, then drop releases of other episodes
         target_eids = {e["anidb_eid"] for e, hit in parsed
                        if hit and e.get("num_files") == 1 and e.get("anidb_eid")}
-        candidates = []
+        sure, maybe = [], []
+        by_id = {e["id"]: e for e, _ in parsed}
         for entry, hit in parsed:
             if hit is False:
                 continue
             eid = entry.get("anidb_eid")
-            if hit is None and entry.get("num_files") == 1 and eid                     and target_eids and eid not in target_eids:
+            if hit is None and entry.get("num_files") == 1 and eid \
+                    and target_eids and eid not in target_eids:
                 continue
-            # Batches have no single episode number in the title: inspect their files
-            candidates.append(entry["id"])
+            # Releases of this very episode first (they carry its subtitles);
+            # batches have no single episode number in the title, so their
+            # files are inspected after.
+            (sure if hit and entry.get("num_files") == 1 else maybe).append(entry["id"])
+        # Small batches answer sooner than season-long ones.
+        maybe.sort(key=lambda i: by_id[i].get("num_files") or 0)
+        candidates = sure + maybe
 
-        with ThreadPoolExecutor(DETAIL_WORKERS) as pool:
-            details = list(pool.map(self._safe_detail, candidates))
+        # A new series can mean dozens of releases to look into, one request
+        # each: within the search's time (set by the engine on the video),
+        # what was found so far is returned, and the rest keeps filling the
+        # cache for the next search.
+        deadline = getattr(video, "search_deadline", None)
+        pool = ThreadPoolExecutor(DETAIL_WORKERS)
+        futures = [pool.submit(self._safe_detail, c) for c in candidates]
+        remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
+        done, pending = wait(futures, timeout=remaining)
+        pool.shutdown(wait=False)
+        details = [f.result() for f in futures if f in done]
+        if pending:
+            logger.info("AnimeTosho.net: out of time, %d of %d releases still to look into for %r",
+                        len(pending), len(futures), video)
 
         subtitles, seen = [], set()
         for detail in filter(None, details):

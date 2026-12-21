@@ -56,6 +56,13 @@ class SearchSession:
             self._video = self._backend.scan(self._path)
             if self._cancelled.is_set():
                 raise _Cancelled()
+            # Providers that look into many things (AnimeTosho) return what
+            # they have by then instead of nothing; the margin leaves time to
+            # rank and send it.
+            try:
+                self._video.search_deadline = time.monotonic() + self._timeout_s * 0.85
+            except AttributeError:
+                pass  # a fake backend's plain video
 
             with self._lock:
                 self._open = set(self._providers)
