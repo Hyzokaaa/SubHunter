@@ -1,6 +1,6 @@
 [project]
 name = "subhunter"
-version = "1.7.2"
+version = "1.7.3"
 description = "Descarga subtitulos para peliculas y series automaticamente"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}
